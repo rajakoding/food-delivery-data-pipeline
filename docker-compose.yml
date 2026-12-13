@@ -1,0 +1,384 @@
+name: food-delivery-pipeline
+
+networks:
+  de_network:
+    driver: bridge
+    name: de_network
+
+volumes:
+  postgres_data:
+  kafka_data:
+  minio_data:
+  spark_checkpoints:
+  shared_alerts:
+  prometheus_data:
+  grafana_data:
+
+services:
+  postgres:
+    image: postgres:16.4-alpine
+    container_name: postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      AIRFLOW_DB_NAME: ${AIRFLOW_DB_NAME}
+      AIRFLOW_DB_USER: ${AIRFLOW_DB_USER}
+      AIRFLOW_DB_PASSWORD: ${AIRFLOW_DB_PASSWORD}
+      DWH_DB_NAME: ${DWH_DB_NAME}
+      ETL_WRITER_USER: ${ETL_WRITER_USER}
+      ETL_WRITER_PASSWORD: ${ETL_WRITER_PASSWORD}
+      API_READER_USER: ${API_READER_USER}
+      API_READER_PASSWORD: ${API_READER_PASSWORD}
+      GRAFANA_READER_USER: ${GRAFANA_READER_USER}
+      GRAFANA_READER_PASSWORD: ${GRAFANA_READER_PASSWORD}
+      TZ: UTC
+    command: >
+      postgres
+      -c shared_buffers=96MB
+      -c work_mem=4MB
+      -c maintenance_work_mem=24MB
+      -c max_connections=35
+      -c timezone=UTC
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./database/init/01_init_databases_and_roles.sh:/docker-entrypoint-initdb.d/01_init_databases_and_roles.sh:ro
+      - ./database/init/02_init_schemas_and_tables.sql:/docker-entrypoint-initdb.d/templates/02_init_schemas_and_tables.sql:ro
+      - ./database/init/03_grant_permissions_and_views.sql:/docker-entrypoint-initdb.d/templates/03_grant_permissions_and_views.sql:ro
+    networks:
+      - de_network
+    mem_limit: 384m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${DWH_DB_NAME}"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+
+  kafka:
+    image: apache/kafka:3.8.0
+    container_name: kafka
+    restart: unless-stopped
+    environment:
+      CLUSTER_ID: ${KAFKA_CLUSTER_ID}
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_LISTENERS: INTERNAL://0.0.0.0:9092,EXTERNAL://0.0.0.0:29092,CONTROLLER://0.0.0.0:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:9092,EXTERNAL://127.0.0.1:29092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_NUM_PARTITIONS: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_LOG_RETENTION_HOURS: ${KAFKA_LOG_RETENTION_HOURS}
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_HEAP_OPTS: "-Xms320M -Xmx448M"
+    ports:
+      - "127.0.0.1:29092:29092"
+    volumes:
+      - kafka_data:/var/lib/kafka/data
+    networks:
+      - de_network
+    mem_limit: 768m
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list >/dev/null 2>&1"]
+      interval: 15s
+      timeout: 10s
+      retries: 6
+      start_period: 25s
+
+  minio:
+    # Legacy Community Edition 2024 release — digunakan khusus demo offline lokal
+    image: food-delivery-minio:RELEASE.2024-10-02T17-50-41Z
+    container_name: minio
+    restart: unless-stopped
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+    command: server /data --console-address ":9001"
+    ports:
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
+    volumes:
+      - minio_data:/data
+    networks:
+      - de_network
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  minio-init:
+    image: food-delivery-mc:RELEASE.2024-10-02T08-27-28Z
+    container_name: minio-init
+    depends_on:
+      minio:
+        condition: service_healthy
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+      MINIO_STREAM_WRITER_USER: ${MINIO_STREAM_WRITER_USER}
+      MINIO_STREAM_WRITER_PASSWORD: ${MINIO_STREAM_WRITER_PASSWORD}
+      MINIO_BATCH_READER_USER: ${MINIO_BATCH_READER_USER}
+      MINIO_BATCH_READER_PASSWORD: ${MINIO_BATCH_READER_PASSWORD}
+      MINIO_QUARANTINE_WRITER_USER: ${MINIO_QUARANTINE_WRITER_USER}
+      MINIO_QUARANTINE_WRITER_PASSWORD: ${MINIO_QUARANTINE_WRITER_PASSWORD}
+    volumes:
+      - ./minio/init_minio.sh:/init_minio.sh:ro
+      - ./minio/policies:/policies:ro
+    entrypoint: ["/bin/sh", "/init_minio.sh"]
+    networks:
+      - de_network
+    mem_limit: 256m
+
+  docker-proxy:
+    image: haproxy:3.0.6-alpine
+    container_name: docker-proxy
+    restart: unless-stopped
+    group_add:
+      - "986"
+    # Tidak ada publikasi port ke host; hanya dapat diakses di de_network oleh fastapi-app
+    expose:
+      - "2375"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./monitoring/haproxy/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+    networks:
+      - de_network
+    mem_limit: 48m
+    healthcheck:
+      test: ["CMD", "haproxy", "-c", "-f", "/usr/local/etc/haproxy/haproxy.cfg"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  fastapi-app:
+    build:
+      context: .
+      dockerfile: docker/api/Dockerfile
+    image: food-delivery-api:0.2.0
+    container_name: fastapi-app
+    restart: unless-stopped
+    user: "${HOST_UID}:${HOST_GID}"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      docker-proxy:
+        condition: service_healthy
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      DWH_DB_NAME: ${DWH_DB_NAME}
+      API_READER_USER: ${API_READER_USER}
+      API_READER_PASSWORD: ${API_READER_PASSWORD}
+      DOCKER_PROXY_URL: http://docker-proxy:2375
+      SHARED_ALERTS_DIR: /opt/shared_alerts
+      TZ: UTC
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - ./api:/app/api:ro
+      - shared_alerts:/opt/shared_alerts:ro
+    networks:
+      - de_network
+    mem_limit: 192m
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  spark-streaming:
+    build:
+      context: .
+      dockerfile: docker/spark-airflow/Dockerfile
+    image: food-delivery-spark-airflow:0.2.0
+    container_name: spark-streaming
+    restart: unless-stopped
+    user: "${HOST_UID}:0"
+    depends_on:
+      kafka:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      KAFKA_TOPIC_ORDERS: ${KAFKA_TOPIC_ORDERS}
+      MINIO_ENDPOINT: http://minio:9000
+      AWS_ACCESS_KEY_ID: ${MINIO_STREAM_WRITER_USER}
+      AWS_SECRET_ACCESS_KEY: ${MINIO_STREAM_WRITER_PASSWORD}
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      DWH_DB_NAME: ${DWH_DB_NAME}
+      ETL_WRITER_USER: ${ETL_WRITER_USER}
+      ETL_WRITER_PASSWORD: ${ETL_WRITER_PASSWORD}
+      SURGE_MIN_ORDERS_THRESHOLD: ${SURGE_MIN_ORDERS_THRESHOLD}
+      SURGE_MIN_CANCEL_COUNT: ${SURGE_MIN_CANCEL_COUNT}
+      SURGE_CANCEL_SHARE_THRESHOLD: ${SURGE_CANCEL_SHARE_THRESHOLD}
+      TZ: UTC
+    volumes:
+      - ./spark:/opt/spark/work-dir/spark:ro
+      - spark_checkpoints:/opt/spark/checkpoints
+    working_dir: /opt/spark/work-dir
+    entrypoint: ["/usr/bin/dumb-init", "--"]
+    command: ["python3", "/opt/spark/work-dir/spark/streaming/stream_processor.py"]
+    networks:
+      - de_network
+    mem_limit: 960m
+    healthcheck:
+      test: ["CMD-SHELL", "pgrep -f '[s]tream_processor[.]py' >/dev/null"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  airflow:
+    build:
+      context: .
+      dockerfile: docker/spark-airflow/Dockerfile
+    image: food-delivery-spark-airflow:0.2.0
+    container_name: airflow
+    restart: unless-stopped
+    user: "${HOST_UID}:0"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+      fastapi-app:
+        condition: service_healthy
+    environment:
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://${AIRFLOW_DB_USER}:${AIRFLOW_DB_PASSWORD}@postgres:5432/${AIRFLOW_DB_NAME}
+      AIRFLOW__CORE__FERNET_KEY: ${AIRFLOW_FERNET_KEY}
+      AIRFLOW__WEBSERVER__SECRET_KEY: ${AIRFLOW_WEBSERVER_SECRET_KEY}
+      AIRFLOW__WEBSERVER__WORKERS: "1"
+      AIRFLOW__CORE__PARALLELISM: "2"
+      AIRFLOW__CORE__MAX_ACTIVE_TASKS_PER_DAG: "1"
+      AIRFLOW__SCHEDULER__PARSING_PROCESSES: "1"
+      AIRFLOW__CORE__LOAD_EXAMPLES: "False"
+      AIRFLOW__CORE__DAGS_FOLDER: /opt/airflow/dags
+      # Credential batch/quarantine TIDAK diletakkan global di sini; disuntikkan per-task di Phase 4/5
+      MINIO_ENDPOINT: http://minio:9000
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      DWH_DB_NAME: ${DWH_DB_NAME}
+      ETL_WRITER_USER: ${ETL_WRITER_USER}
+      MINIO_BATCH_READER_USER: ${MINIO_BATCH_READER_USER}
+      MINIO_BATCH_READER_PASSWORD: ${MINIO_BATCH_READER_PASSWORD}
+      MINIO_QUARANTINE_WRITER_USER: ${MINIO_QUARANTINE_WRITER_USER}
+      MINIO_QUARANTINE_WRITER_PASSWORD: ${MINIO_QUARANTINE_WRITER_PASSWORD}
+      ETL_WRITER_PASSWORD: ${ETL_WRITER_PASSWORD}
+      AIRFLOW_ADMIN_USER: ${AIRFLOW_ADMIN_USER}
+      AIRFLOW_ADMIN_PASSWORD: ${AIRFLOW_ADMIN_PASSWORD}
+      SHARED_ALERTS_DIR: /opt/shared_alerts
+      TZ: UTC
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - ./scripts/airflow_entrypoint.sh:/usr/local/bin/airflow_entrypoint.sh:ro
+      - ./airflow/dags:/opt/airflow/dags
+      - ./spark:/opt/spark/work-dir/spark:ro
+      - ./tests:/opt/spark/work-dir/tests:ro
+      - shared_alerts:/opt/shared_alerts
+    entrypoint: ["/usr/bin/dumb-init", "--"]
+    command: ["/usr/local/bin/airflow_entrypoint.sh"]
+    networks:
+      - de_network
+    mem_limit: 1280m
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
+      interval: 20s
+      timeout: 10s
+      retries: 6
+      start_period: 30s
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    container_name: prometheus
+    restart: unless-stopped
+    depends_on:
+      fastapi-app:
+        condition: service_healthy
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--storage.tsdb.retention.time=24h"
+    ports:
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    networks:
+      - de_network
+    mem_limit: 192m
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:9090/-/healthy"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  grafana:
+    image: grafana/grafana:11.3.0
+    container_name: grafana
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      prometheus:
+        condition: service_healthy
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      DWH_DB_NAME: ${DWH_DB_NAME}
+      GRAFANA_READER_USER: ${GRAFANA_READER_USER}
+      GRAFANA_READER_PASSWORD: ${GRAFANA_READER_PASSWORD}
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+    networks:
+      - de_network
+    mem_limit: 192m
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:3000/api/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  generator:
+    build:
+      context: .
+      dockerfile: docker/generator/Dockerfile
+    image: food-delivery-generator:0.2.0
+    profiles: ["tools"]
+    user: "${HOST_UID}:${HOST_GID}"
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      KAFKA_TOPIC_ORDERS: ${KAFKA_TOPIC_ORDERS}
+      SHARED_ALERTS_DIR: /opt/shared_alerts
+      TZ: UTC
+    volumes:
+      - ./generator:/app/generator:ro
+      - shared_alerts:/opt/shared_alerts
+    networks:
+      - de_network
+    mem_limit: 160m

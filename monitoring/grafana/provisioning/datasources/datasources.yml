@@ -1,0 +1,32 @@
+apiVersion: 1
+
+datasources:
+  - name: PostgreSQL_FoodDelivery_DWH
+    uid: pg_food_delivery_dwh
+    type: postgres
+    access: proxy
+    url: postgres:5432
+    user: ${GRAFANA_READER_USER}
+    secureJsonData:
+      password: ${GRAFANA_READER_PASSWORD}
+    jsonData:
+      database: ${DWH_DB_NAME}
+      sslmode: disable
+      maxOpenConns: 5
+      maxIdleConns: 2
+      connMaxLifetime: 14400
+      postgresVersion: 1600
+      timescaledb: false
+    isDefault: true
+    editable: false
+
+  - name: Prometheus_Metrics
+    uid: prometheus_metrics
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    jsonData:
+      httpMethod: POST
+      timeInterval: 15s
+    isDefault: false
+    editable: false

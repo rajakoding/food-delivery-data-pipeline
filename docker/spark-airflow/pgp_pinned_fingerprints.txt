@@ -1,0 +1,12 @@
+# HUMAN_REVIEWED: primary fingerprints checked against publisher/key provenance.
+# Three Spark-related JARs share the Spark signing key.
+# AWS SDK signature timestamp: 2022-07-15. Expiry metadata discrepancy is documented
+# in the handoff log and must remain visible as an audit caveat.
+0A2D660358B6F6F8071FD16F6606986CF5A8447C  spark-sql-kafka-0-10_2.12-3.5.3.jar
+0A2D660358B6F6F8071FD16F6606986CF5A8447C  spark-token-provider-kafka-0-10_2.12-3.5.3.jar
+42EFF58EC9BDFD20FA7DF8B16CCECEFAC04AC304  kafka-clients-3.4.1.jar
+2DB4F1EF0FA761ECC4EA935C86FDC7E2A11262CB  commons-pool2-2.11.1.jar
+0A2D660358B6F6F8071FD16F6606986CF5A8447C  spark-hadoop-cloud_2.12-3.5.3.jar
+38237EE425050285077DB57AD22CF846DBB162A0  hadoop-aws-3.3.4.jar
+FEB9209F2F2F3F4664841E55AC107B386692DADD  aws-java-sdk-bundle-1.12.262.jar
+3750777B9C4B7D233B9D0C40307A96FBA0292109  postgresql-42.7.4.jar

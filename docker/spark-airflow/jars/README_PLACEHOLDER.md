@@ -1,0 +1,1 @@
+JAR binaries are intentionally not included in this source handoff. On an online trusted machine, run `scripts/bootstrap_pgp_keys.sh`, then `REQUIRE_PGP_PINNED=1 make lock-jars` and `make prepare-offline`. The latter creates `jars.sha256` and downloads the eight JARs into this directory.

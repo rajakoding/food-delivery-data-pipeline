@@ -1,0 +1,19 @@
+# Lockfile SHA-256 yang dapat diaudit untuk 8 JAR Spark/Hadoop/Kafka/PostgreSQL.
+# Model Kepercayaan & Aturan Audit:
+# 1. Maven Central mempublikasikan file .sha1 dan tanda tangan PGP .asc untuk tiap rilis,
+#    tetapi tidak mempublikasikan file .sha256 secara seragam.
+# 2. Karena arsip ini dikemas pada environment audit offline (NO_EGRESS), digest 64-hex
+#    tidak dapat diverifikasi dari jaringan dan tidak dikarang secara manual.
+# 3. Jalankan 'make lock-jars' (./scripts/prepare_offline_artifacts.sh --lock) satu kali
+#    pada mesin online tepercaya untuk memverifikasi .asc & .sha1 upstream Maven Central,
+#    mencatat status trust check setiap JAR, dan mengunci 8 digest SHA-256 (lowercase 64-hex).
+# 4. Eksekusi normal 'make prepare-offline' gagal tertutup (fail closed) jika terdapat entri
+#    yang bukan digest 64-hex valid atau tidak cocok dengan artefak lokal/unduhan.
+UNVERIFIED_OFFLINE_SANDBOX  spark-sql-kafka-0-10_2.12-3.5.3.jar
+UNVERIFIED_OFFLINE_SANDBOX  spark-token-provider-kafka-0-10_2.12-3.5.3.jar
+UNVERIFIED_OFFLINE_SANDBOX  kafka-clients-3.4.1.jar
+UNVERIFIED_OFFLINE_SANDBOX  commons-pool2-2.11.1.jar
+UNVERIFIED_OFFLINE_SANDBOX  spark-hadoop-cloud_2.12-3.5.3.jar
+UNVERIFIED_OFFLINE_SANDBOX  hadoop-aws-3.3.4.jar
+UNVERIFIED_OFFLINE_SANDBOX  aws-java-sdk-bundle-1.12.262.jar
+UNVERIFIED_OFFLINE_SANDBOX  postgresql-42.7.4.jar

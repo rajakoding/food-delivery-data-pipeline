@@ -1,0 +1,25 @@
+# Environment & Secrets
+.env
+*.pem
+*.key
+secrets/
+
+# Python & Virtual Environments
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+
+# Offline JAR & Bundle Artifacts (diunduh & diverifikasi via scripts/prepare_offline_artifacts.sh)
+docker/spark-airflow/jars/*.jar
+docker/spark-airflow/jars/*.part*
+docker/spark-airflow/jars/jars.sha256
+offline-bundles/
+
+# Local Logs & Temporary Files
+logs/
+*.log
+.DS_Store
+Thumbs.db

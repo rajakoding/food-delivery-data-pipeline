@@ -1,0 +1,5 @@
+fastapi==0.115.4
+uvicorn[standard]==0.32.0
+psycopg2-binary==2.9.10
+prometheus-client==0.21.0
+requests==2.32.3
