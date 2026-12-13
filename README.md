@@ -33,7 +33,7 @@ Grafana <── PostgreSQL (schema gold)          Prometheus <── FastAPI /me
 
 ## Menjalankan
 
-1. Unduh bundel Docker image: **TAUTAN_DRIVE**
+1. Unduh bundel Docker image: https://drive.google.com/file/d/17_MMvsKAD4ZaB9x7MZSNJFKJtEppd2wc/view?usp=sharing
 2. Jalankan:
 
 ```bash
