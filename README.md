@@ -103,3 +103,7 @@ Hasil uji `dq001`: 1.000 record, 850 valid, 150 ditolak (30 missing, 30 range, 3
 - Lifecycle `AbortIncompleteMultipartUpload` tidak diterima MinIO.
 - Job Silver mengumpulkan data ke driver, sehingga hanya cocok untuk volume kecil.
 - Alert real-time bersifat sementara karena tanpa deduplikasi.
+
+## Pengujian
+
+Lihat [docs/PENGUJIAN.md](docs/PENGUJIAN.md).
