@@ -4,8 +4,11 @@ FastAPI Application Entrypoint.
 - /metrics (baseline exporter) untuk scrape Prometheus.
 - /api/v1/master/* : data master sintetis (deterministik), sumber dimensi Gold.
 """
+import os
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
+import requests
 from fastapi import FastAPI, Response
 from prometheus_client import CONTENT_TYPE_LATEST, Gauge, generate_latest
 
@@ -20,6 +23,52 @@ PIPELINE_PHASE_INFO = Gauge(
     ["phase", "analytics_implemented"],
 )
 PIPELINE_PHASE_INFO.labels(phase="phase2_infrastructure", analytics_implemented="false").set(1)
+
+# Pemakaian resource per container, dibaca lewat docker-proxy (hanya GET yang diizinkan).
+MEMORY_BYTES = Gauge("pipeline_container_memory_bytes", "Memori terpakai", ["container"])
+MEMORY_PERCENT = Gauge("pipeline_container_memory_percent", "Memori terhadap limit (%)", ["container"])
+CPU_PERCENT = Gauge("pipeline_container_cpu_percent", "Pemakaian CPU (%)", ["container"])
+STATS_UP = Gauge("pipeline_docker_stats_up", "1 jika statistik container terbaca")
+
+
+def parse_stats(stats: dict):
+    """Rumus yang sama dengan perintah docker stats."""
+    memory = stats["memory_stats"]
+    used = memory["usage"] - memory.get("stats", {}).get("inactive_file", 0)
+    cpu, previous = stats["cpu_stats"], stats["precpu_stats"]
+    cpu_delta = cpu["cpu_usage"]["total_usage"] - previous["cpu_usage"]["total_usage"]
+    system_delta = cpu.get("system_cpu_usage", 0) - previous.get("system_cpu_usage", 0)
+    percent = cpu_delta / system_delta * cpu.get("online_cpus", 1) * 100 if system_delta > 0 else 0.0
+    return used, used / memory["limit"] * 100, percent
+
+
+def collect_container_stats() -> None:
+    base = os.environ.get("DOCKER_PROXY_URL", "http://docker-proxy:2375")
+
+    def fetch(name):
+        try:
+            response = requests.get(f"{base}/containers/{name}/stats?stream=false", timeout=6)
+            response.raise_for_status()
+            return name, parse_stats(response.json())
+        except (requests.RequestException, KeyError, ValueError, ZeroDivisionError):
+            return name, None
+
+    for gauge in (MEMORY_BYTES, MEMORY_PERCENT, CPU_PERCENT):
+        gauge.clear()
+    try:
+        response = requests.get(f"{base}/containers/json", timeout=3)
+        response.raise_for_status()
+        names = [c["Names"][0].lstrip("/") for c in response.json()]
+    except (requests.RequestException, KeyError, ValueError, IndexError):
+        STATS_UP.set(0)
+        return
+    with ThreadPoolExecutor(max_workers=10) as pool:
+        for name, values in pool.map(fetch, names):
+            if values:
+                MEMORY_BYTES.labels(name).set(values[0])
+                MEMORY_PERCENT.labels(name).set(values[1])
+                CPU_PERCENT.labels(name).set(values[2])
+    STATS_UP.set(1)
 
 # ID harus sama dengan yang dipakai generator.
 CATEGORIES = [("CAT-01", "Nasi & Lauk"), ("CAT-02", "Mie & Bakso"), ("CAT-03", "Ayam"),
@@ -80,4 +129,5 @@ def drivers() -> list:
 
 @app.get("/metrics")
 def metrics() -> Response:
+    collect_container_stats()
     return Response(content=generate_latest(), media_type=CONTENT_TYPE_LATEST)

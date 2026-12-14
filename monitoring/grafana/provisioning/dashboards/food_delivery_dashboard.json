@@ -2,7 +2,7 @@
   "uid": "food-delivery-overview",
   "title": "Food Delivery Pipeline",
   "schemaVersion": 39,
-  "version": 2,
+  "version": 5,
   "refresh": "30s",
   "time": {
     "from": "now-24h",
@@ -380,6 +380,136 @@
           "rawSql": "SELECT window_start, window_end, zone_id, alert_type, created_orders, cancelled_events, cancelled_event_share, severity FROM gold.realtime_zone_alerts ORDER BY window_start DESC LIMIT 20"
         }
       ]
+    },
+    {
+      "id": 11,
+      "title": "Latency end-to-end per batch (event dibuat sampai masuk Gold)",
+      "type": "table",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "pg_food_delivery_dwh"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 34,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "pg_food_delivery_dwh"
+          },
+          "format": "table",
+          "rawQuery": true,
+          "editorMode": "code",
+          "rawSql": "SELECT batch_id, COUNT(*) AS record,\n ROUND(percentile_cont(0.5) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM loaded_at - event_timestamp))::numeric, 1) AS latency_median_detik,\n ROUND(percentile_cont(0.95) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM loaded_at - event_timestamp))::numeric, 1) AS latency_p95_detik\n FROM gold.fact_orders GROUP BY batch_id ORDER BY MAX(loaded_at) DESC LIMIT 20"
+        }
+      ]
+    },
+    {
+      "id": 12,
+      "title": "Throughput job Silver",
+      "type": "table",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "pg_food_delivery_dwh"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 34,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "pg_food_delivery_dwh"
+          },
+          "format": "table",
+          "rawQuery": true,
+          "editorMode": "code",
+          "rawSql": "SELECT batch_id, total_raw, execution_time_sec,\n ROUND(total_raw / NULLIF(execution_time_sec, 0), 1) AS record_per_detik\n FROM gold.v_dq_audit_summary ORDER BY run_timestamp DESC LIMIT 20"
+        }
+      ]
+    },
+    {
+      "id": 13,
+      "title": "Memori container (% dari limit)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus_metrics"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 42,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus_metrics"
+          },
+          "expr": "pipeline_container_memory_percent",
+          "legendFormat": "{{container}}"
+        }
+      ],
+      "timeFrom": "15m"
+    },
+    {
+      "id": 14,
+      "title": "CPU container (%)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus_metrics"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 42,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus_metrics"
+          },
+          "expr": "pipeline_container_cpu_percent",
+          "legendFormat": "{{container}}"
+        }
+      ],
+      "timeFrom": "15m"
     }
   ]
 }
